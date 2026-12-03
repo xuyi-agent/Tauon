@@ -55,9 +55,26 @@ jobs:
           environment-file: .github/macos-intel-env.yml
           cache-environment: true
 
-      - name: Cache source-built audio dependencies
+      - name: Verify conda-forge pkg-config graph
+        run: |
+          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig:${CONDA_PREFIX}/share/pkgconfig"
+          pkg-config --cflags --libs \
+            cairo \
+            gobject-introspection-1.0 \
+            glib-2.0 \
+            pango \
+            librsvg-2.0 \
+            libjxl \
+            libjxl_threads \
+            opusfile \
+            vorbisfile \
+            libmpg123 \
+            flac >/dev/null
+          echo "All conda-forge pkg-config dependencies resolved cleanly."
+
+      - name: Restore cached source-built audio dependencies
         id: cache-audio-deps
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/audio-deps-stage
           key: macos13-x86_64-audio-deps-${{ hashFiles('tools/build_macos_intel_deps.sh') }}
@@ -67,19 +84,26 @@ jobs:
         run: |
           bash tools/build_macos_intel_deps.sh "$CONDA_PREFIX" "${PWD}/build/audio-deps-stage"
 
+      - name: Save source-built audio dependencies cache
+        if: steps.cache-audio-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/audio-deps-stage
+          key: macos13-x86_64-audio-deps-${{ hashFiles('tools/build_macos_intel_deps.sh') }}
+
       - name: Restore cached extra audio libraries into conda prefix
         if: steps.cache-audio-deps.outputs.cache-hit == 'true'
         run: |
           cp -a "${PWD}/build/audio-deps-stage${CONDA_PREFIX}/." "${CONDA_PREFIX}/"
-          PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig" pkg-config --modversion \
+          PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig:${CONDA_PREFIX}/share/pkgconfig" pkg-config --modversion \
             samplerate wavpack opusfile vorbisfile libmpg123 flac libopenmpt libgme
 
       - name: Set up Rust toolchain for lrclib-solver
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache lrclib-solver build
+      - name: Restore cached lrclib-solver build
         id: cache-lrclib
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/lrclib-solver
           key: macos13-x86_64-lrclib-${{ hashFiles('src/lrclib-solver/**') }}
@@ -94,6 +118,13 @@ jobs:
             --bin lrclib-solver
           mkdir -p build/lrclib-solver
           cp src/lrclib-solver/target/x86_64-apple-darwin/release/lrclib-solver build/lrclib-solver/lrclib-solver
+
+      - name: Save lrclib-solver build cache
+        if: steps.cache-lrclib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/lrclib-solver
+          key: macos13-x86_64-lrclib-${{ hashFiles('src/lrclib-solver/**') }}
 
       - name: Stage lrclib-solver into repo root
         run: |
@@ -118,7 +149,7 @@ jobs:
           export CMAKE_OSX_DEPLOYMENT_TARGET=13.0
           export CMAKE_OSX_ARCHITECTURES=x86_64
           export CMAKE_PREFIX_PATH="${CONDA_PREFIX}"
-          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig"
+          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig:${CONDA_PREFIX}/share/pkgconfig"
           export CFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -I${CONDA_PREFIX}/include"
           export CXXFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -I${CONDA_PREFIX}/include"
           export LDFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -L${CONDA_PREFIX}/lib"
@@ -131,10 +162,10 @@ jobs:
             --no-binary=jxlpy \
             ".[all]"
 
-      - name: Cache projectM build
+      - name: Restore cached projectM build
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_projectm }}
         id: cache-projectm
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/projectm
           key: macos13-x86_64-projectm-${{ env.PROJECTM_COMMIT }}
@@ -149,6 +180,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON \
             -DENABLE_SDL_UI=OFF \
+            -DCMAKE_PREFIX_PATH="${CONDA_PREFIX}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -156,9 +188,16 @@ jobs:
           cmake --build build/projectm-src/build -j3
           cmake --install build/projectm-src/build
 
+      - name: Save projectM build cache
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_projectm) && steps.cache-projectm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: build/projectm
+          key: macos13-x86_64-projectm-${{ env.PROJECTM_COMMIT }}
+
       - name: Assemble relocatable macOS app bundle
         run: |
-          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig"
+          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig:${CONDA_PREFIX}/share/pkgconfig"
           export GI_TYPELIB_PATH="${CONDA_PREFIX}/lib/girepository-1.0"
           package_args=(
             --platform macos

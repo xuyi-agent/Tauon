@@ -17,7 +17,17 @@ dependencies:
   - harfbuzz
   - fontconfig
   - freetype
+  - expat
+  - pixman
+  - libpng
+  - bzip2
+  - pcre2
+  - libffi
+  - libxml2-devel
   - libjxl
+  - libhwy
+  - lcms2
+  - openssl
   - ffmpeg
   - libflac
   - libvorbis
