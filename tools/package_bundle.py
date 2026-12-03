@@ -132,7 +132,14 @@ GI_NAMESPACES = (
 
 
 def run(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-	return subprocess.run(command, check=check, capture_output=True, text=True)
+	result = subprocess.run(command, check=False, capture_output=True, text=True)
+	if check and result.returncode != 0:
+		if result.stdout:
+			print(result.stdout, file=sys.stderr, end="" if result.stdout.endswith("\n") else "\n")
+		if result.stderr:
+			print(result.stderr, file=sys.stderr, end="" if result.stderr.endswith("\n") else "\n")
+		raise subprocess.CalledProcessError(result.returncode, command, output=result.stdout, stderr=result.stderr)
+	return result
 
 
 def remove_existing(path: Path) -> None:
@@ -734,7 +741,20 @@ def ad_hoc_sign_macos(app_root: Path) -> None:
 	codesign = shutil.which("codesign")
 	if codesign is None:
 		raise RuntimeError("codesign is required to make the relocated macOS app runnable")
-	for binary in macho_files(app_root):
+	# Signing the top-level bundle executable directly makes codesign seal the
+	# enclosing .app immediately, which fails on Intel x86_64 if nested binaries
+	# or helper bundles are still unsigned. Sign strictly inside-out and seal
+	# app_root last.
+	top_executable = (app_root / "Contents" / "MacOS" / "Tauon").resolve()
+	binaries = sorted(
+		macho_files(app_root),
+		key=lambda path: len(path.parts),
+		reverse=True,
+	)
+	for binary in binaries:
+		if binary.resolve() == top_executable:
+			continue
+		binary.chmod(binary.stat().st_mode | stat.S_IWUSR)
 		run([codesign, "--force", "--sign", "-", str(binary)])
 	nested_bundles = sorted(
 		(
