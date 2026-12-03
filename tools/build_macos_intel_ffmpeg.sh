@@ -32,10 +32,11 @@ mkdir -p "$WORK_DIR/src"
 tar --strip-components=1 -xf "$WORK_DIR/ffmpeg.tar.xz" -C "$WORK_DIR/src"
 
 export MACOSX_DEPLOYMENT_TARGET="$DEPLOY_TARGET"
-# Clear conda/Homebrew linker paths so FFmpeg links strictly against macOS system libs.
-unset CFLAGS CXXFLAGS LDFLAGS CPPFLAGS PKG_CONFIG_PATH CMAKE_PREFIX_PATH
+# Clear conda/Homebrew compiler/linker paths so FFmpeg links strictly against macOS system libs.
+unset CFLAGS CXXFLAGS LDFLAGS CPPFLAGS PKG_CONFIG_PATH CMAKE_PREFIX_PATH LIBRARY_PATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH
 
-ARCH_FLAGS="-arch x86_64 -mmacosx-version-min=${DEPLOY_TARGET}"
+SDK_PATH="$(xcrun --show-sdk-path)"
+ARCH_FLAGS="-arch x86_64 -mmacosx-version-min=${DEPLOY_TARGET} -isysroot ${SDK_PATH}"
 
 echo "==> Configuring audio-only static FFmpeg (x86_64, macOS ${DEPLOY_TARGET}+)"
 (
@@ -44,7 +45,8 @@ echo "==> Configuring audio-only static FFmpeg (x86_64, macOS ${DEPLOY_TARGET}+)
     --prefix="$WORK_DIR/install" \
     --arch=x86_64 \
     --target-os=darwin \
-    --cc="clang" \
+    --cc="/usr/bin/clang" \
+    --pkg-config=false \
     --extra-cflags="${ARCH_FLAGS}" \
     --extra-ldflags="${ARCH_FLAGS}" \
     --enable-static \
@@ -56,7 +58,6 @@ echo "==> Configuring audio-only static FFmpeg (x86_64, macOS ${DEPLOY_TARGET}+)
     --disable-ffprobe \
     --disable-autodetect \
     --enable-zlib \
-    --enable-bzlib \
     --enable-securetransport \
     --disable-everything \
     --enable-decoder=aac,aac_latm,ac3,alac,als,amrnb,amrwb,ape,atrac1,atrac3,atrac3al,atrac3p,atrac3pal,cook,dca,dsd_lsbf,dsd_lsbf_planar,dsd_msbf,dsd_msbf_planar,eac3,flac,g722,gsm,gsm_ms,mlp,mp1,mp1float,mp2,mp2float,mp3,mp3float,mp3adu,mp3adufloat,mp3on4,mp3on4float,mpc7,mpc8,opus,pcm_alaw,pcm_bluray,pcm_dvd,pcm_f16le,pcm_f24le,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s8,pcm_s8_planar,pcm_s16be,pcm_s16be_planar,pcm_s16le,pcm_s16le_planar,pcm_s24be,pcm_s24daud,pcm_s24le,pcm_s24le_planar,pcm_s32be,pcm_s32le,pcm_s32le_planar,pcm_u8,pcm_u16be,pcm_u16le,pcm_u24be,pcm_u24le,pcm_u32be,pcm_u32le,ra_144,ra_288,ralf,shorten,sipr,speex,tak,truehd,tta,vorbis,wavpack,wmalossless,wmapro,wmav1,wmav2,wmavoice,mjpeg,png \
@@ -76,4 +77,8 @@ chmod +x "$OUT_DIR/ffmpeg"
 echo "==> Built minimal audio-only FFmpeg:"
 ls -lh "$OUT_DIR/ffmpeg"
 otool -L "$OUT_DIR/ffmpeg"
+if otool -L "$OUT_DIR/ffmpeg" | tail -n +2 | grep -qvE '^\s+(/System/Library/|/usr/lib/)'; then
+  echo "ERROR: FFmpeg linked a non-system dylib!" >&2
+  exit 1
+fi
 "$OUT_DIR/ffmpeg" -version | head -n 3
