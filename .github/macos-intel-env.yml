@@ -1,0 +1,28 @@
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - cmake>=3.20,<4
+  - ninja
+  - meson
+  - pkg-config
+  - gettext
+  - sdl3
+  - gobject-introspection
+  - pango
+  - librsvg
+  - gdk-pixbuf
+  - cairo
+  - glib
+  - harfbuzz
+  - fontconfig
+  - freetype
+  - libjxl
+  - ffmpeg
+  - libflac
+  - libvorbis
+  - libogg
+  - libopus
+  - opusfile
+  - mpg123
+  - zlib

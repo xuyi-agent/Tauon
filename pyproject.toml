@@ -1,0 +1,211 @@
+[project]
+	name = "tauon-music-box"
+	# Should also be bumped in:
+	# * __main__.py
+	# * extra/com.github.taiko2k.tauonmb.metainfo.xml for Flatpak
+	version = "15.0.0"
+	description = "Tauon Music Box is a music player"
+	readme = "README.md"
+	license = "GPL-3.0-or-later"
+	# Change the version for the tools below too when bumping up
+	requires-python = ">=3.13"
+	classifiers = [
+		"Programming Language :: Python :: 3",
+		"Typing :: Typed",
+	]
+	dependencies = [
+		"beautifulsoup4",
+		"comtypes ; sys_platform == 'win32'",
+		"dbus-python ; sys_platform == 'linux'",
+		"jxlpy",
+		"keyboard ; sys_platform == 'win32'",
+		"musicbrainzngs",
+		"mutagen",
+		"pillow",  # ;                      sys_platform != 'darwin' # Install Pillow from brew on macOS
+		"pygobject",
+		"pylast",
+		# pyobjc-core 12.2 realises every Objective-C class in the process when
+		# objc is imported, adding 1-3s to startup
+		"pyobjc-core < 12.2 ; sys_platform == 'darwin'",
+		"pyobjc-framework-cocoa < 12.2 ; sys_platform == 'darwin'",
+		"pyopengl",
+		"pypresence",
+		"rapidfuzz",
+		"requests",
+		"send2trash",
+		"unidecode",
+	]
+
+[project.optional-dependencies]
+	all = [
+		"colored-traceback ; sys_platform != 'win32'", # Disabled for Windows due to https://github.com/staticshock/colored-traceback.py/issues/25
+		"janome",  # Kanji readings for lyrics romaji; without it only kana lines get romaji
+		"natsort",
+		"opencc ; sys_platform != 'win32'",
+		"opencc-python-reimplemented ; sys_platform == 'win32'",
+		"plexapi",
+		"pychromecast",
+		"setproctitle",
+		"tidalapi",
+		"watchdog",
+		"zeroconf",
+	]
+	dev = [
+		"pygobject-stubs",
+	]
+
+[project.urls]
+	homepage = "https://tauonmusicbox.rocks/"
+
+[build-system]
+	requires = ["scikit-build-core>=0.11"]
+	build-backend = "scikit_build_core.build"
+
+# The top-level CMakeLists.txt builds the tauon launcher, the Phazor audio
+# libraries and the translations, and installs them into the wheel
+[tool.scikit-build]
+	minimum-version = "build-system.requires"
+	cmake.version = ">=3.20"
+	wheel.packages = ["src/tauon"]
+	wheel.exclude = ["tauon/tests/**"]
+	sdist.include = ["src/phazor/kissfft", "src/phazor/miniaudio"]
+
+# https://github.com/microsoft/pyright/blob/main/docs/configuration.md#pyright-configuration
+[tool.pyright]
+	#defineConstant = { DEBUG = true }
+
+	pythonVersion = "3.13"
+
+	#	Pyright does not support this, needs to be defined via `__builtins__.pyi`, see https://github.com/microsoft/pyright/issues/9471
+	# Translations
+	#builtins = ["_"]
+
+	# Defaults: https://github.com/microsoft/pyright/blob/main/docs/configuration.md#diagnostic-settings-defaults
+	#enableExperimentalFeatures          = false
+	strictListInference                 = true
+	strictDictionaryInference           = true
+	strictSetInference                  = true
+	deprecateTypingAliases              = true
+	reportMissingTypeStubs              = "error"
+	reportConstantRedefinition          = "error"
+	reportDeprecated                    = "error"
+	reportDuplicateImport               = "error"
+	reportIncompleteStub                = "error"
+	reportInconsistentConstructor       = "error"
+	reportInvalidStubStatement          = "error"
+	reportMatchNotExhaustive            = "error"
+	reportMissingParameterType          = "error"
+	reportMissingTypeArgument           = "warning"
+	reportPrivateUsage                  = "error"
+	reportTypeCommentUsage              = "error"
+	reportUnknownArgumentType           = "warning"
+	reportUnknownLambdaType             = "error"
+	reportUnknownMemberType             = "warning"
+	reportUnknownParameterType          = "warning"
+	reportUnknownVariableType           = "warning"
+	reportUnnecessaryCast               = "error"
+	reportUnnecessaryComparison         = "error"
+	reportUnnecessaryContains           = "error"
+	reportUnnecessaryIsInstance         = "error"
+	reportUninitializedInstanceVariable = "warning"
+	reportUnnecessaryTypeIgnoreComment  = "warning"
+#	reportUnusedCallResult              = "warning"
+	reportUnusedClass                   = "error"
+	reportUnusedImport                  = "error"
+	reportUnusedFunction                = "error"
+	reportUnusedVariable                = "warning"
+	reportUntypedBaseClass              = "error"
+	reportUntypedClassDecorator         = "error"
+	reportUntypedFunctionDecorator      = "error"
+	reportUntypedNamedTuple             = "error"
+	reportCallInDefaultInitializer      = "warning"
+	reportImplicitOverride              = "warning"
+	reportImplicitStringConcatenation   = "warning"
+	reportImportCycles                  = "warning"
+#	reportMissingSuperCall              = "warning" # Leave this one disabled by default, it's more useful for Python 2 compat
+	reportPropertyTypeMismatch          = "warning"
+
+# https://docs.astral.sh/ruff/configuration/
+[tool.ruff]
+	# Target non-EOL releases at minimum - https://devguide.python.org/versions/
+	target-version = "py313"
+	# Soft 80 and hard break at 120
+	line-length = 120
+	# Translations
+	builtins = ["_"]
+
+[tool.ruff.lint.flake8-quotes]
+	inline-quotes = "double"
+	docstring-quotes = "double"
+
+[tool.ruff.format]
+	quote-style = "double"
+	indent-style = "tab"
+
+# https://docs.astral.sh/ruff/rules/
+[tool.ruff.lint]
+	select = ['ALL']
+		ignore = [
+			'COM812',  # missing-trailing-comma                    - Using the formatter makes this rule redundant
+			'C901',    # complex-structure                         - We'll ignore functions being too complex for now - https://github.com/microsoft/pyright/issues/10839
+			'Q003',    # avoidable-escaped-quote                   - It's not that important, we just use escapes, keeping the quotes consistent
+			'W191',    # tab-indentation                           - We use tabs for indents, disabling this PEP 8 recommendation
+			'D206',    # indent-with-spaces                        - ^
+			'D100',    # undocumented-public-module                - TODO(Martin): We currently don't even have typing fully implemented, let's maybe care about undocumented functions/classes later
+			'D101',    # undocumented-public-class                 - ^
+			'D102',    # public-method                             - ^
+			'D103',    # undocumented-public-function              - ^
+			'D104',    # undocumented-public-package               - ^
+			#'D105',    # undocumented-magic-method                 - ^ < This one is a bit more severe though
+			'D106',    # undocumented-public-nested-class          - ^
+			'D107',    # undocumented-public-init                  - ^
+			'D400',    # ends-in-period                            - We do not care if docstrings end with a period
+			'D415',    # ends-in-punctuation                       - ^
+			'D203',   # incorrect-blank-line-before-class          - Clashes with D211
+			#'D211',   # no-blank-line-before-class                 - Clashes with D203
+			#'D212',   # multi-line-summary-first-line              - Clashes with D213
+			'D213',   # multi-line-summary-second-line             - Clashes with D212
+			'D401',    # non-imperative-mood                       - Wants docstrings in imperative language but it's really not foolproof, disable
+			'E501',    # line-too-long                             - TODO(Martin) - We want this enabled, but only after the rest of issues is gone
+			'EM101',   # raw-string-in-exception                   - We do not care about .format in exceptions, readability is not *our* problem, traceback should be colorized to avoid this instead
+			'EM102',   # f-string-in-exception                     - ^
+			'EM103',   # dot-format-in-exception                   - ^
+			'S301',    # suspicious-pickle-usage                   - We never load untrusted pickle files
+			'S311',    # suspicious-non-cryptographic-random-usage - We aren't using random for anything important
+			'ERA001',  # commented-out-code                        - Tests for commented out code, but it has way too many false positives, so disable
+			'FBT001',  # boolean-type-hint-positional-argument     - Allow positional booleans in functions, it's not really that much of an issue
+			'FBT002',  # boolean-default-value-positional-argument - ^
+			'FBT003',  # boolean-positional-value-in-call          - ^
+			'G004',    # logging-f-string                          - Ignore this, we lose some efficiency but I suppose nobody wants to do a total overhaul of the logging system for next to no gains
+			'LOG015',  # root-logger-call                          - We are not a library and have customized the logger
+			'TD003',   # missing-todo-link                         - We're fine not linking existing issues in TODOs, it's fine to have them noted in code only
+			'TRY300',  # try-consider-else                         - This does not look like a worthwhile rule
+			'PLR0911', # too-many-return-statements                - We'll ignore functions having too many return statements
+			'PLR0912', # too-many-branches                         - We'll ignore functions having too many branches for now
+			'PLR0913', # too-many-arguments                        - We'll ignore functions taking too many arguments
+			'PLR0915', # too-many-statements                       - We'll ignore functions having too many statements
+			# TODO(Martin): We mostly want these, but currently there's so many issues it's making the check useless
+			# Throw these out one by one when the time allows and fix the issues
+			'A001',    # builtin-variable-shadowing                 - TODO fix
+			'S101',    # assert                                     - TODO fix
+			'S603',    # subprocess-without-shell-equals-true       - TODO fix
+			'S607',    # start-process-with-partial-path            - TODO fix
+			'PLR2004', # magic-value-comparison                     - TODO fix
+			'FIX002',  # line-contains-todo                         - TODO fix
+			'PTH103',  # os-makedirs                                - TODO fix
+			'PTH107',  # os-remove                                  - TODO fix
+			'PTH110',  # os-path-exists                             - TODO fix
+			'PTH111',  # os-path-expanduser                         - TODO fix
+			'PTH112',  # os-path-isdir                              - TODO fix
+			'PTH113',  # os-path-isfile                             - TODO fix
+			'PTH114',  # os-path-islink                             - TODO fix
+			'PTH115',  # os-readlink                                - TODO fix
+			'PTH118',  # os-path-join                               - TODO fix
+			'PTH119',  # os-path-basename                           - TODO fix
+			'PTH120',  # os-path-dirname                            - TODO fix
+			'PTH122',  # os-path-splittext                          - TODO fix
+			'PTH123',  # builtin-open                               - TODO fix
+			'PTH202',  # os-path-getsize                            - TODO fix
+			'PTH208',  # os-listdir                                 - TODO fix
+			'PLW2901', # os-path-getsize                            - TODO fix
+		]

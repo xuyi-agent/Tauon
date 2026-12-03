@@ -1,0 +1,221 @@
+name: Build macOS Intel (macOS 13+)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_projectm:
+        description: "Build and bundle projectM Milkdrop visualizer"
+        required: false
+        default: true
+        type: boolean
+      create_dmg:
+        description: "Also package a drag-and-drop .dmg installer"
+        required: false
+        default: true
+        type: boolean
+  push:
+    branches:
+      - master
+      - main
+      - macos-intel
+    paths-ignore:
+      - 'locale/**'
+      - '**.md'
+
+jobs:
+  build-macos-intel:
+    name: "macOS Intel x86_64 (macOS 13+)"
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CMAKE_OSX_DEPLOYMENT_TARGET: "13.0"
+      CMAKE_OSX_ARCHITECTURES: "x86_64"
+      PROJECTM_COMMIT: 149bfc43963e54e397ccdb42f27019d22b659098
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Verify runner architecture
+        run: |
+          uname -a
+          test "$(uname -m)" = "x86_64"
+
+      # conda-forge osx-64 binaries are compiled with MACOSX_DEPLOYMENT_TARGET <= 11.0
+      # and bundle their own libexpat/libxml2/openssl/libc++, avoiding macOS 15 Homebrew
+      # bottles (minos 15.0) that fail to launch on macOS 13 Ventura.
+      - name: Set up conda-forge (osx-64) runtime and build environment
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: tauon-macos13
+          environment-file: .github/macos-intel-env.yml
+          cache-environment: true
+
+      - name: Cache source-built audio dependencies
+        id: cache-audio-deps
+        uses: actions/cache@v6
+        with:
+          path: build/audio-deps-stage
+          key: macos13-x86_64-audio-deps-${{ hashFiles('tools/build_macos_intel_deps.sh') }}
+
+      - name: Build extra audio libraries for macOS 13 (x86_64)
+        if: steps.cache-audio-deps.outputs.cache-hit != 'true'
+        run: |
+          bash tools/build_macos_intel_deps.sh "$CONDA_PREFIX" "${PWD}/build/audio-deps-stage"
+
+      - name: Restore cached extra audio libraries into conda prefix
+        if: steps.cache-audio-deps.outputs.cache-hit == 'true'
+        run: |
+          cp -a "${PWD}/build/audio-deps-stage${CONDA_PREFIX}/." "${CONDA_PREFIX}/"
+          PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig" pkg-config --modversion \
+            samplerate wavpack opusfile vorbisfile libmpg123 flac libopenmpt libgme
+
+      - name: Set up Rust toolchain for lrclib-solver
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache lrclib-solver build
+        id: cache-lrclib
+        uses: actions/cache@v6
+        with:
+          path: build/lrclib-solver
+          key: macos13-x86_64-lrclib-${{ hashFiles('src/lrclib-solver/**') }}
+
+      - name: Build lrclib-solver (x86_64, macOS 13+)
+        if: steps.cache-lrclib.outputs.cache-hit != 'true'
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.0 cargo build \
+            --release \
+            --target x86_64-apple-darwin \
+            --manifest-path src/lrclib-solver/Cargo.toml \
+            --bin lrclib-solver
+          mkdir -p build/lrclib-solver
+          cp src/lrclib-solver/target/x86_64-apple-darwin/release/lrclib-solver build/lrclib-solver/lrclib-solver
+
+      - name: Stage lrclib-solver into repo root
+        run: |
+          cp build/lrclib-solver/lrclib-solver ./lrclib-solver
+          chmod +x ./lrclib-solver
+
+      - name: Build macOS Now Playing helper (x86_64, macOS 13+)
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.0 bash src/nowplaying/build_app.sh
+
+      - name: Setup pip cache
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/pip
+          key: macos13-x86_64-pip-${{ hashFiles('**/pyproject.toml') }}
+          restore-keys: |
+            macos13-x86_64-pip-
+
+      - name: Build and install Tauon into a clean venv
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          export CMAKE_OSX_DEPLOYMENT_TARGET=13.0
+          export CMAKE_OSX_ARCHITECTURES=x86_64
+          export CMAKE_PREFIX_PATH="${CONDA_PREFIX}"
+          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig"
+          export CFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -I${CONDA_PREFIX}/include"
+          export CXXFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -I${CONDA_PREFIX}/include"
+          export LDFLAGS="-arch x86_64 -mmacosx-version-min=13.0 -L${CONDA_PREFIX}/lib"
+          export GI_TYPELIB_PATH="${CONDA_PREFIX}/lib/girepository-1.0"
+
+          "${CONDA_PREFIX}/bin/python" -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install \
+            --no-cache-dir \
+            --no-binary=jxlpy \
+            ".[all]"
+
+      - name: Cache projectM build
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_projectm }}
+        id: cache-projectm
+        uses: actions/cache@v6
+        with:
+          path: build/projectm
+          key: macos13-x86_64-projectm-${{ env.PROJECTM_COMMIT }}
+
+      - name: Build projectM (x86_64, macOS 13+)
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_projectm) && steps.cache-projectm.outputs.cache-hit != 'true' }}
+        run: |
+          git clone https://github.com/projectM-visualizer/projectm.git build/projectm-src
+          git -C build/projectm-src checkout "${PROJECTM_COMMIT}"
+          git -C build/projectm-src submodule update --init --recursive
+          cmake -S build/projectm-src -B build/projectm-src/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DENABLE_SDL_UI=OFF \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_INSTALL_PREFIX="${PWD}/build/projectm"
+          cmake --build build/projectm-src/build -j3
+          cmake --install build/projectm-src/build
+
+      - name: Assemble relocatable macOS app bundle
+        run: |
+          export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig"
+          export GI_TYPELIB_PATH="${CONDA_PREFIX}/lib/girepository-1.0"
+          package_args=(
+            --platform macos
+            --output dist/package
+          )
+          if [[ -f build/projectm/lib/libprojectM-4.4.dylib ]]; then
+            package_args+=(--projectm build/projectm/lib/libprojectM-4.4.dylib)
+          fi
+          .venv/bin/python tools/package_bundle.py "${package_args[@]}"
+
+      - name: Ensure Now Playing helper is executable
+        run: |
+          chmod +x \
+            "dist/package/Tauon.app/Contents/Resources/python/site-packages/tauon/lib/TauonNowPlaying.app/Contents/MacOS/TauonNowPlaying"
+
+      - name: Smoke test and verify macOS 13 Intel compatibility
+        run: |
+          "dist/package/Tauon.app/Contents/MacOS/Tauon" --tray --native-smoke-test
+          codesign --verify --deep --strict --verbose=2 "dist/package/Tauon.app"
+          .venv/bin/python tools/verify_macos_compat.py \
+            --app "dist/package/Tauon.app" \
+            --arch x86_64 \
+            --max-minos 13.0
+
+      - name: Archive Tauon.app as ZIP
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            "dist/package/Tauon.app" \
+            "dist/Tauon-macos13-intel.app.zip"
+
+      - name: Upload Tauon.app ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Tauon-macos13-intel-app-zip
+          path: dist/Tauon-macos13-intel.app.zip
+          archive: false
+
+      - name: Install create-dmg for DMG packaging
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.create_dmg }}
+        run: |
+          brew untap aws/tap 2>/dev/null || true
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install create-dmg
+
+      - name: Package DMG installer
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.create_dmg }}
+        run: |
+          bash extra/macos_resign_repack_notarize_dmg.sh \
+            --input-app dist/package/Tauon.app \
+            --output-dmg dist/dmg/Tauon-macos13-intel.dmg \
+            --python .venv/bin/python \
+            --skip-sign
+
+      - name: Upload DMG artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.create_dmg }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Tauon-macos13-intel-dmg
+          path: dist/dmg/Tauon-macos13-intel.dmg
+          archive: false
