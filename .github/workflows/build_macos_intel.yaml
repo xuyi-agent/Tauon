@@ -157,10 +157,35 @@ jobs:
 
           "${CONDA_PREFIX}/bin/python" -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
+          # Install core Tauon + lightweight local-music extras (skip heavy janome/Cast/Plex/Tidal)
           .venv/bin/python -m pip install \
             --no-cache-dir \
             --no-binary=jxlpy \
-            ".[all]"
+            "." \
+            natsort \
+            watchdog \
+            setproctitle \
+            colored-traceback \
+            opencc
+
+      - name: Restore cached audio-only FFmpeg build
+        id: cache-ffmpeg
+        uses: actions/cache/restore@v6
+        with:
+          path: build/ffmpeg
+          key: macos13-x86_64-ffmpeg-audio-${{ hashFiles('tools/build_macos_intel_ffmpeg.sh') }}
+
+      - name: Build minimal audio-only FFmpeg (x86_64, macOS 13+)
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.0 bash tools/build_macos_intel_ffmpeg.sh "${PWD}/build/ffmpeg"
+
+      - name: Save audio-only FFmpeg build cache
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/ffmpeg
+          key: macos13-x86_64-ffmpeg-audio-${{ hashFiles('tools/build_macos_intel_ffmpeg.sh') }}
 
       - name: Restore cached projectM build
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_projectm }}
@@ -197,11 +222,15 @@ jobs:
 
       - name: Assemble relocatable macOS app bundle
         run: |
+          export PATH="${PWD}/build/ffmpeg:${PATH}"
           export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig:${CONDA_PREFIX}/share/pkgconfig"
           export GI_TYPELIB_PATH="${CONDA_PREFIX}/lib/girepository-1.0"
+          echo "Bundling FFmpeg from: $(which ffmpeg)"
           package_args=(
             --platform macos
             --output dist/package
+            --thin-arch x86_64
+            --strip-macos
           )
           if [[ -f build/projectm/lib/libprojectM-4.4.dylib ]]; then
             package_args+=(--projectm build/projectm/lib/libprojectM-4.4.dylib)
@@ -221,6 +250,10 @@ jobs:
             --app "dist/package/Tauon.app" \
             --arch x86_64 \
             --max-minos 13.0
+          echo "==> Bundle size breakdown:"
+          du -sh "dist/package/Tauon.app"
+          du -sh "dist/package/Tauon.app/Contents/"*
+          find "dist/package/Tauon.app" -type f -exec stat -f "%z %N" {} + | sort -rn | head -n 20
 
       - name: Archive Tauon.app as ZIP
         run: |
@@ -228,6 +261,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent \
             "dist/package/Tauon.app" \
             "dist/Tauon-macos13-intel.app.zip"
+          ls -lh "dist/Tauon-macos13-intel.app.zip"
 
       - name: Upload Tauon.app ZIP artifact
         uses: actions/upload-artifact@v7
@@ -242,14 +276,19 @@ jobs:
           brew untap aws/tap 2>/dev/null || true
           HOMEBREW_NO_AUTO_UPDATE=1 brew install create-dmg
 
-      - name: Package DMG installer
+      - name: Package DMG installer (ULMO LZMA compressed)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.create_dmg }}
         run: |
           bash extra/macos_resign_repack_notarize_dmg.sh \
             --input-app dist/package/Tauon.app \
-            --output-dmg dist/dmg/Tauon-macos13-intel.dmg \
+            --output-dmg dist/dmg/Tauon-macos13-intel-udzo.dmg \
             --python .venv/bin/python \
             --skip-sign
+          hdiutil convert dist/dmg/Tauon-macos13-intel-udzo.dmg \
+            -format ULMO \
+            -o dist/dmg/Tauon-macos13-intel.dmg
+          rm -f dist/dmg/Tauon-macos13-intel-udzo.dmg
+          ls -lh dist/dmg/Tauon-macos13-intel.dmg
 
       - name: Upload DMG artifact
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.create_dmg }}

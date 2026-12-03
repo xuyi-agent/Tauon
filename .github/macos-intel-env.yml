@@ -5,6 +5,7 @@ dependencies:
   - cmake>=3.20,<4
   - ninja
   - meson
+  - nasm
   - pkg-config
   - gettext
   - sdl3
@@ -28,7 +29,6 @@ dependencies:
   - libhwy
   - lcms2
   - openssl
-  - ffmpeg
   - libflac
   - libvorbis
   - libogg

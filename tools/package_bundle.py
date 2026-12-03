@@ -737,6 +737,45 @@ def collect_macos_dependencies(app_root: Path, executable: Path, frameworks: Pat
 				raise RuntimeError(f"Unrelocated rpath in {binary}: {rpath}")
 
 
+def thin_macos_binaries(app_root: Path, arch: str) -> None:
+	lipo = shutil.which("lipo")
+	if lipo is None:
+		return
+	thinned = 0
+	for binary in macho_files(app_root):
+		info = run([lipo, "-archs", str(binary)], check=False)
+		if info.returncode != 0:
+			continue
+		archs = info.stdout.split()
+		if len(archs) <= 1 or arch not in archs:
+			continue
+		mode = binary.stat().st_mode
+		binary.chmod(mode | stat.S_IWUSR)
+		tmp = binary.with_name(f".{binary.name}.thin.{arch}")
+		try:
+			run([lipo, "-thin", arch, str(binary), "-output", str(tmp)])
+			os.replace(tmp, binary)
+			binary.chmod(mode | stat.S_IWUSR)
+			thinned += 1
+		finally:
+			if tmp.exists():
+				tmp.unlink()
+	print(f"Thinned {thinned} universal Mach-O binaries to {arch}")
+
+
+def strip_macos_binaries(app_root: Path) -> None:
+	strip_bin = shutil.which("strip")
+	if strip_bin is None:
+		return
+	stripped = 0
+	for binary in macho_files(app_root):
+		binary.chmod(binary.stat().st_mode | stat.S_IWUSR)
+		result = run([strip_bin, "-x", str(binary)], check=False)
+		if result.returncode == 0:
+			stripped += 1
+	print(f"Stripped local symbols from {stripped} Mach-O binaries")
+
+
 def ad_hoc_sign_macos(app_root: Path) -> None:
 	codesign = shutil.which("codesign")
 	if codesign is None:
@@ -864,6 +903,10 @@ def stage_bundle(arguments: argparse.Namespace) -> Path:
 		collect_linux_dependencies(app_root, executable, internal_root)
 	else:
 		collect_macos_dependencies(app_root, executable, frameworks)
+		if arguments.thin_arch:
+			thin_macos_binaries(app_root, arguments.thin_arch)
+		if arguments.strip_macos:
+			strip_macos_binaries(app_root)
 		ad_hoc_sign_macos(app_root)
 
 	return app_root
@@ -890,6 +933,15 @@ def parse_arguments() -> argparse.Namespace:
 	)
 	parser.add_argument("--projectm", type=Path, help="Optional projectM shared library")
 	parser.add_argument("--portable", action="store_true", help="Create a portable marker beside the native executable")
+	parser.add_argument(
+		"--thin-arch",
+		help="Strip non-matching slices from universal Mach-O binaries on macOS (e.g. x86_64)",
+	)
+	parser.add_argument(
+		"--strip-macos",
+		action="store_true",
+		help="Strip local/debug symbols (strip -x) from Mach-O binaries before ad-hoc signing on macOS",
+	)
 	arguments = parser.parse_args()
 	if arguments.native is None:
 		arguments.native = installed_launcher(arguments.platform)
