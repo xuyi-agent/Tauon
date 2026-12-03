@@ -142,10 +142,17 @@ def remove_existing(path: Path) -> None:
 		shutil.rmtree(path)
 
 
-def copy_tree(source: Path, destination: Path, *, ignore=None) -> None:
+def copy_tree(source: Path, destination: Path, *, ignore=None, symlinks: bool = True) -> None:
 	if not source.is_dir():
 		return
-	shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=True, ignore=ignore)
+	shutil.copytree(
+		source,
+		destination,
+		dirs_exist_ok=True,
+		symlinks=symlinks,
+		ignore=ignore,
+		ignore_dangling_symlinks=not symlinks,
+	)
 
 
 def stdlib_ignore(directory: str, names: list[str]) -> set[str]:
@@ -242,6 +249,17 @@ def copy_application_extras(tauon_package: Path, platform_name: str) -> None:
 def copy_runtime_data(internal_root: Path, platform_name: str) -> None:
 	# Linux uses the host's fontconfig library, so it must also use the host's config
 	bundle_fontconfig = platform_name != "linux"
+	copied: set[tuple[Path, Path]] = set()
+
+	def copy_once(source: Path, destination: Path, *, symlinks: bool = True) -> None:
+		if not source.is_dir():
+			return
+		key = (source.resolve(), destination.resolve())
+		if key in copied:
+			return
+		copied.add(key)
+		copy_tree(source, destination, symlinks=symlinks)
+
 	prefixes = [Path(sys.base_prefix), Path(sys.prefix)]
 	typelib_dest = internal_root / "lib" / "girepository-1.0"
 	for prefix in prefixes:
@@ -251,10 +269,11 @@ def copy_runtime_data(internal_root: Path, platform_name: str) -> None:
 			Path("lib/x86_64-linux-gnu/girepository-1.0"),
 			Path("lib/aarch64-linux-gnu/girepository-1.0"),
 		):
-			copy_tree(prefix / relative, typelib_dest)
-		copy_tree(prefix / "share" / "glib-2.0" / "schemas", internal_root / "share" / "glib-2.0" / "schemas")
+			copy_once(prefix / relative, typelib_dest)
+		copy_once(prefix / "share" / "glib-2.0" / "schemas", internal_root / "share" / "glib-2.0" / "schemas")
 		if bundle_fontconfig:
-			copy_tree(prefix / "etc" / "fonts", internal_root / "etc" / "fonts")
+			# Dereference fontconfig conf.d symlinks (e.g. conda-forge ../../../share/fontconfig/conf.avail/*)
+			copy_once(prefix / "etc" / "fonts", internal_root / "etc" / "fonts", symlinks=False)
 
 	try:
 		typelib_directory = run(
@@ -264,7 +283,7 @@ def copy_runtime_data(internal_root: Path, platform_name: str) -> None:
 	except FileNotFoundError:
 		typelib_directory = ""
 	if typelib_directory:
-		copy_tree(Path(typelib_directory), typelib_dest)
+		copy_once(Path(typelib_directory), typelib_dest)
 	copy_gi_typelibs(typelib_dest)
 	try:
 		glib_prefix = run(["pkg-config", "--variable=prefix", "glib-2.0"], check=False).stdout.strip()
@@ -272,9 +291,9 @@ def copy_runtime_data(internal_root: Path, platform_name: str) -> None:
 		glib_prefix = ""
 	if glib_prefix:
 		prefix = Path(glib_prefix)
-		copy_tree(prefix / "share" / "glib-2.0" / "schemas", internal_root / "share" / "glib-2.0" / "schemas")
+		copy_once(prefix / "share" / "glib-2.0" / "schemas", internal_root / "share" / "glib-2.0" / "schemas")
 		if bundle_fontconfig:
-			copy_tree(prefix / "etc" / "fonts", internal_root / "etc" / "fonts")
+			copy_once(prefix / "etc" / "fonts", internal_root / "etc" / "fonts", symlinks=False)
 	if not bundle_fontconfig:
 		return
 	try:
@@ -282,7 +301,7 @@ def copy_runtime_data(internal_root: Path, platform_name: str) -> None:
 	except FileNotFoundError:
 		fontconfig_directory = ""
 	if fontconfig_directory:
-		copy_tree(Path(fontconfig_directory), internal_root / "etc" / "fonts")
+		copy_once(Path(fontconfig_directory), internal_root / "etc" / "fonts", symlinks=False)
 	strip_build_font_caches(internal_root / "etc" / "fonts")
 
 
@@ -391,11 +410,16 @@ def copy_gi_shared_libraries(destination: Path) -> None:
 	search_directories = library_search_directories()
 	missing: list[str] = []
 	for name in sorted(gi_shared_library_names() - LINUX_HOST_LIBRARIES):
-		source = locate_shared_library(name, search_directories)
+		leaf_name = Path(name).name
+		candidate = Path(name)
+		if candidate.is_absolute() and candidate.is_file():
+			source = candidate.resolve()
+		else:
+			source = locate_shared_library(leaf_name, search_directories)
 		if source is None:
 			missing.append(name)
 			continue
-		target = destination / name
+		target = destination / leaf_name
 		shutil.copy2(source, target)
 		target.chmod(target.stat().st_mode | stat.S_IWUSR)
 	if missing:
